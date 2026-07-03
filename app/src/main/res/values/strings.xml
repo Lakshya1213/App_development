@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">MyKotlinApplication</string>
+    <string name="accessibility_service_description">This service is used to detect incoming/outgoing calls for audio processing.</string>
+</resources>
