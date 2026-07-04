@@ -13,3 +13,9 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+*.pcm
+*.wav
+*.apk
+/.idea/
+

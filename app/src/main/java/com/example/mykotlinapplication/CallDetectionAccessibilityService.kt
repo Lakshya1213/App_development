@@ -18,6 +18,7 @@ class CallDetectionAccessibilityService : AccessibilityService() {
 
     private lateinit var telephonyManager: TelephonyManager
     private lateinit var phoneStateListener: PhoneStateListener
+    private var isListenerRegistered = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -31,7 +32,6 @@ class CallDetectionAccessibilityService : AccessibilityService() {
         }
         serviceInfo = info
 
-        // ── Phone state listener — more reliable than accessibility events ──
         telephonyManager = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
 
         phoneStateListener = object : PhoneStateListener() {
@@ -61,15 +61,36 @@ class CallDetectionAccessibilityService : AccessibilityService() {
             }
         }
 
-        @Suppress("DEPRECATION")
-        telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE)
+        registerPhoneStateListener()
+        Log.d(TAG, "Accessibility Service Connected")
+    }
 
-        Log.d(TAG, "Accessibility Service Connected + PhoneStateListener registered")
+    private fun registerPhoneStateListener() {
+        if (isListenerRegistered) return
+        val hasPermission = ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.READ_PHONE_STATE
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        if (hasPermission) {
+            try {
+                @Suppress("DEPRECATION")
+                telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE)
+                isListenerRegistered = true
+                Log.d(TAG, "TelephonyListener registered successfully")
+            } catch (e: SecurityException) {
+                Log.e(TAG, "Failed to listen to call state due to security exception", e)
+            }
+        } else {
+            Log.w(TAG, "READ_PHONE_STATE permission not granted yet. Listener will be registered when permission is granted.")
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // PhoneStateListener handles everything now
-        // keeping this empty but required by the service
+        // Try to register the phone state listener if it hasn't been registered yet
+        if (!isListenerRegistered) {
+            registerPhoneStateListener()
+        }
     }
 
     override fun onInterrupt() {
@@ -82,8 +103,11 @@ class CallDetectionAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        @Suppress("DEPRECATION")
-        telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE)
+        if (isListenerRegistered) {
+            @Suppress("DEPRECATION")
+            telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE)
+            isListenerRegistered = false
+        }
         if (isCallActive) {
             isCallActive = false
             stopAudioStreaming()

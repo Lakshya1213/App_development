@@ -68,7 +68,7 @@ class AudioStreamingService : Service() {
             .build()
 
         val request = Request.Builder()
-            .url("ws://192.168.29.193:8765")
+            .url("wss://wet-steaks-hunt.loca.lt")
             .build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
