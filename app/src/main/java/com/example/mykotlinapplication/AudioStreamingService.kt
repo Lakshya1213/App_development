@@ -13,14 +13,17 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
+import android.speech.tts.TextToSpeech
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import okhttp3.*
 import okio.ByteString
+import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-class AudioStreamingService : Service() {
+class AudioStreamingService : Service(), TextToSpeech.OnInitListener {
 
     private lateinit var webSocket: WebSocket
     private val isWsConnected = AtomicBoolean(false)
@@ -28,6 +31,8 @@ class AudioStreamingService : Service() {
     private var audioRecorder: AudioRecord? = null
     private var recordingThread: Thread? = null
     private lateinit var audioManager: AudioManager
+    private var tts: TextToSpeech? = null
+    private var isCallMode = false
 
     companion object {
         private const val TAG = "AudioStreamingService"
@@ -39,6 +44,10 @@ class AudioStreamingService : Service() {
     override fun onCreate() {
         super.onCreate()
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        
+        // Initialize Text-to-Speech
+        tts = TextToSpeech(this, this)
+        
         createNotificationChannel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -52,7 +61,9 @@ class AudioStreamingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!::webSocket.isInitialized) {
+        isCallMode = intent?.getStringExtra("source") == "call"
+        Log.d(TAG, "onStartCommand - isCallMode: $isCallMode")
+        if (!::webSocket.isInitialized || !isWsConnected.get()) {
             initWebSocket()
         }
         if (!isRecording.get()) {
@@ -61,37 +72,86 @@ class AudioStreamingService : Service() {
         return START_STICKY
     }
 
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val result = tts?.setLanguage(Locale.US)
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                Log.e(TAG, "TTS Language is not supported on this device")
+            } else {
+                Log.d(TAG, "TTS engine initialized successfully")
+            }
+        } else {
+            Log.e(TAG, "Failed to initialize TTS engine")
+        }
+    }
+
+    private fun speakText(text: String) {
+        if (TranscriptionState.ttsEnabled.value) {
+            Log.d(TAG, "Speaking translation: $text")
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "TranslationTTS")
+        }
+    }
+
     private fun initWebSocket() {
         val client = OkHttpClient.Builder()
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
 
+        // 10.0.2.2 points to localhost from inside Android Emulator
         val request = Request.Builder()
-            .url("wss://wet-steaks-hunt.loca.lt")
+            .url("ws://10.0.2.2:8765")
             .build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 isWsConnected.set(true)
+                TranscriptionState.isConnected.value = true
                 Log.d(TAG, "✅ WebSocket connected")
             }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
                 Log.d(TAG, "Received text: $text")
+                try {
+                    // Expecting JSON: {"original": "...", "translated": "..."}
+                    val json = JSONObject(text)
+                    val original = json.optString("original", "")
+                    val translated = json.optString("translated", "")
+                    
+                    TranscriptionState.originalText.value = original
+                    TranscriptionState.translatedText.value = translated
+                    
+                    // Speak the translated text if TTS toggle is checked
+                    if (translated.isNotEmpty()) {
+                        speakText(translated)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Received non-JSON message, fallback to plain text: $text")
+                    TranscriptionState.originalText.value = text
+                    TranscriptionState.translatedText.value = text
+                    speakText(text)
+                }
             }
+
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 Log.d(TAG, "Received binary: ${bytes.size} bytes")
             }
+
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 isWsConnected.set(false)
+                TranscriptionState.isConnected.value = false
                 Log.d(TAG, "WebSocket closing: code=$code, reason=$reason")
             }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 isWsConnected.set(false)
+                TranscriptionState.isConnected.value = false
                 Log.d(TAG, "WebSocket closed: code=$code, reason=$reason")
             }
+
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 isWsConnected.set(false)
+                TranscriptionState.isConnected.value = false
                 Log.e(TAG, "❌ WebSocket failure", t)
             }
         })
@@ -107,10 +167,15 @@ class AudioStreamingService : Service() {
             return
         }
 
-        // ── Force speakerphone so both sides leak into mic ──
-        audioManager.mode = AudioManager.MODE_IN_CALL
-        audioManager.isSpeakerphoneOn = true
-        Log.d(TAG, "Speakerphone ON")
+        if (isCallMode) {
+            // Force speakerphone so both sides leak into mic during calls
+            audioManager.mode = AudioManager.MODE_IN_CALL
+            audioManager.isSpeakerphoneOn = true
+            Log.d(TAG, "Speakerphone ON (Call Mode)")
+        } else {
+            audioManager.mode = AudioManager.MODE_NORMAL
+            Log.d(TAG, "Normal audio mode (Mic Mode)")
+        }
 
         val bufferSize = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
@@ -124,7 +189,7 @@ class AudioStreamingService : Service() {
         }
 
         audioRecorder = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,  // best for capturing both sides via speaker
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
@@ -138,31 +203,47 @@ class AudioStreamingService : Service() {
             return
         }
 
-        val buffer = ByteArray(bufferSize)
+        TranscriptionState.reset()
         audioRecorder?.startRecording()
         isRecording.set(true)
+        TranscriptionState.isRecording.value = true
 
         Log.d(TAG, "Recording started - Buffer size: $bufferSize")
 
+        val buffer = ByteArray(bufferSize)
+        val chunkDurationMs = ((bufferSize.toDouble() / (2.0 * SAMPLE_RATE)) * 1000).toLong()
+
         recordingThread = Thread {
             while (isRecording.get()) {
+                val startTime = System.currentTimeMillis()
                 val read = audioRecorder?.read(buffer, 0, buffer.size) ?: -1
                 when {
                     read > 0 -> {
                         if (isWsConnected.get()) {
                             val audioChunk = buffer.copyOf(read)
                             webSocket.send(ByteString.of(*audioChunk))
-                            Log.d(TAG, "Sent audio chunk: $read bytes")
                         }
                     }
                     read == 0 -> {
-                        if (isWsConnected.get()) {
-                            webSocket.send(ByteString.of(0, 0))
+                        try {
+                            Thread.sleep(10)
+                        } catch (e: InterruptedException) {
+                            Thread.currentThread().interrupt()
                         }
                     }
                     read < 0 -> {
                         Log.e(TAG, "AudioRecord read error: $read")
                         isRecording.set(false)
+                    }
+                }
+                
+                // Enforce real-time pacing
+                val elapsed = System.currentTimeMillis() - startTime
+                if (elapsed < chunkDurationMs) {
+                    try {
+                        Thread.sleep(chunkDurationMs - elapsed)
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
                     }
                 }
             }
@@ -175,6 +256,7 @@ class AudioStreamingService : Service() {
 
     private fun stopRecording() {
         isRecording.set(false)
+        TranscriptionState.isRecording.value = false
 
         recordingThread?.let {
             try {
@@ -193,19 +275,34 @@ class AudioStreamingService : Service() {
         }
         audioRecorder = null
 
-        // ── Reset audio back to normal after call ──
-        audioManager.isSpeakerphoneOn = false
-        audioManager.mode = AudioManager.MODE_NORMAL
-        Log.d(TAG, "Speakerphone OFF - audio reset to normal")
+        if (isCallMode) {
+            // Reset audio back to normal after call
+            audioManager.isSpeakerphoneOn = false
+            audioManager.mode = AudioManager.MODE_NORMAL
+            Log.d(TAG, "Speakerphone OFF - audio reset to normal")
+        }
 
         Log.d(TAG, "Recording stopped and resources released")
     }
 
     override fun onDestroy() {
         stopRecording()
+        
+        // Stop and release TTS resources
+        tts?.stop()
+        tts?.shutdown()
+        tts = null
+        
         if (::webSocket.isInitialized) {
+            // Signal EOF to server and close connection
+            try {
+                webSocket.send(ByteString.of(0, 0))
+            } catch (e: Exception) {
+                // Ignore
+            }
             webSocket.close(1000, "Service stopped")
         }
+        TranscriptionState.isConnected.value = false
         Log.d(TAG, "Service destroyed")
         super.onDestroy()
     }
@@ -219,7 +316,7 @@ class AudioStreamingService : Service() {
                 "Audio Streaming Service",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Streaming microphone audio in background"
+                description = "Streaming microphone audio to server in real-time"
             }
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(channel)
@@ -228,8 +325,8 @@ class AudioStreamingService : Service() {
 
     private fun buildNotification(): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Live Audio Streaming")
-            .setContentText("Streaming microphone to server...")
+            .setContentTitle("Live Translation Streaming")
+            .setContentText("Translating speech in real-time...")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
