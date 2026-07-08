@@ -78,13 +78,20 @@ fun AudioAppUI() {
     val isRecording by TranscriptionState.isRecording.collectAsState()
     val ttsEnabled by TranscriptionState.ttsEnabled.collectAsState()
 
+    val sharedPrefs = remember { context.getSharedPreferences("lingostream_prefs", android.content.Context.MODE_PRIVATE) }
+    var serverUrl by remember { 
+        mutableStateOf(sharedPrefs.getString("server_url", "ws://10.0.2.2:8765") ?: "ws://10.0.2.2:8765") 
+    }
+
     // Permission launcher
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         val allGranted = permissions.values.all { it }
         if (allGranted) {
-            val intent = Intent(context, AudioStreamingService::class.java)
+            val intent = Intent(context, AudioStreamingService::class.java).apply {
+                putExtra("serverUrl", serverUrl)
+            }
             ContextCompat.startForegroundService(context, intent)
         } else {
             Log.e("Permission", "Audio recording permission denied")
@@ -174,10 +181,54 @@ fun AudioAppUI() {
 
                 // Small server link text
                 Text(
-                    text = "ws://10.0.2.2:8765",
+                    text = serverUrl,
                     fontSize = 11.sp,
                     color = TextSecondary,
                     fontFamily = FontFamily.Monospace
+                )
+            }
+
+            // Server Configuration Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CardBg)
+                    .border(1.dp, BorderColor, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Server Configuration",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AccentIndigo
+                )
+                OutlinedTextField(
+                    value = serverUrl,
+                    onValueChange = { 
+                        if (!isRecording) {
+                            serverUrl = it 
+                        }
+                    },
+                    label = { Text("Server WebSocket URL") },
+                    placeholder = { Text("ws://192.168.1.100:8765") },
+                    singleLine = true,
+                    enabled = !isRecording,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AccentIndigo,
+                        unfocusedBorderColor = BorderColor,
+                        disabledBorderColor = BorderColor.copy(alpha = 0.5f),
+                        focusedLabelColor = AccentIndigo,
+                        unfocusedLabelColor = TextSecondary,
+                        cursorColor = AccentIndigo
+                    )
+                )
+                Text(
+                    text = "Enter ws://<your-pc-ip>:8765 to connect from a real phone, or use an ngrok URL.",
+                    fontSize = 11.sp,
+                    color = TextSecondary
                 )
             }
 
@@ -319,6 +370,7 @@ fun AudioAppUI() {
                 if (!isRecording) {
                     Button(
                         onClick = {
+                            sharedPrefs.edit().putString("server_url", serverUrl).apply()
                             val permissions = arrayOf(
                                 Manifest.permission.RECORD_AUDIO,
                                 Manifest.permission.READ_PHONE_STATE
@@ -327,7 +379,9 @@ fun AudioAppUI() {
                                 ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
                             }
                             if (allGranted) {
-                                val intent = Intent(context, AudioStreamingService::class.java)
+                                val intent = Intent(context, AudioStreamingService::class.java).apply {
+                                    putExtra("serverUrl", serverUrl)
+                                }
                                 ContextCompat.startForegroundService(context, intent)
                                 Log.d("MainActivity", "Service started manually")
                             } else {

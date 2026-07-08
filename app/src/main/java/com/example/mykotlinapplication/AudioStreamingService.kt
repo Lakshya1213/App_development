@@ -62,9 +62,10 @@ class AudioStreamingService : Service(), TextToSpeech.OnInitListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         isCallMode = intent?.getStringExtra("source") == "call"
-        Log.d(TAG, "onStartCommand - isCallMode: $isCallMode")
+        val serverUrl = intent?.getStringExtra("serverUrl") ?: "ws://10.0.2.2:8765"
+        Log.d(TAG, "onStartCommand - isCallMode: $isCallMode, serverUrl: $serverUrl")
         if (!::webSocket.isInitialized || !isWsConnected.get()) {
-            initWebSocket()
+            initWebSocket(serverUrl)
         }
         if (!isRecording.get()) {
             startRecording()
@@ -92,15 +93,14 @@ class AudioStreamingService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun initWebSocket() {
+    private fun initWebSocket(serverUrl: String) {
         val client = OkHttpClient.Builder()
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
 
-        // 10.0.2.2 points to localhost from inside Android Emulator
         val request = Request.Builder()
-            .url("ws://10.0.2.2:8765")
+            .url(serverUrl)
             .build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
