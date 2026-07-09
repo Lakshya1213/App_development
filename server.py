@@ -1,6 +1,7 @@
 import asyncio
 import os
 import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
@@ -8,6 +9,14 @@ import numpy as np
 import websockets
 
 from transcriber import transcribe_audio, translate_text
+
+# Force UTF-8 console output on Windows to prevent crashes on non-ASCII characters
+if sys.platform == 'win32':
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stderr.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
 
 RECORDINGS_DIR = "recordings"
 os.makedirs(RECORDINGS_DIR, exist_ok=True)
@@ -23,7 +32,7 @@ FRAME_MS = 30
 FRAME_BYTES = int(SAMPLE_RATE * (FRAME_MS / 1000) * BYTES_PER_SAMPLE)  # 960 bytes
 
 # VAD parameters
-SILENCE_FRAMES_TO_END = int(500 / FRAME_MS)   # ~500ms of silence ends an utterance
+SILENCE_FRAMES_TO_END = int(350 / FRAME_MS)   # ~350ms of silence ends an utterance
 MIN_SPEECH_FRAMES = int(250 / FRAME_MS)       # ignore utterances shorter than ~250ms
 MAX_UTTERANCE_FRAMES = int(15000 / FRAME_MS)  # force a cut after ~15s of continuous speech
 VAD_ENERGY_THRESHOLD = 0.01                   # RMS threshold for speech detection (balanced)

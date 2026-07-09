@@ -279,6 +279,7 @@ fun AudioAppUI() {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(180.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(CardBg.copy(alpha = 0.5f))
                         .border(1.dp, BorderColor.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
@@ -291,18 +292,30 @@ fun AudioAppUI() {
                         color = AccentIndigo,
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
-                    Text(
-                        text = originalText.ifEmpty { "Start speaking to see transcription..." },
-                        fontSize = 15.sp,
-                        color = if (originalText.isEmpty()) TextSecondary else TextPrimary,
-                        lineHeight = 22.sp
-                    )
+                    val originalScrollState = rememberScrollState()
+                    LaunchedEffect(originalText) {
+                        originalScrollState.animateScrollTo(originalScrollState.maxValue)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(originalScrollState)
+                    ) {
+                        Text(
+                            text = originalText.ifEmpty { "Start speaking to see transcription..." },
+                            fontSize = 15.sp,
+                            color = if (originalText.isEmpty()) TextSecondary else TextPrimary,
+                            lineHeight = 22.sp
+                        )
+                    }
                 }
 
                 // Translated text (Highlighted)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(240.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(CardBg)
                         .border(1.5.dp, AccentIndigo.copy(alpha = 0.8f), RoundedCornerShape(20.dp))
@@ -316,13 +329,24 @@ fun AudioAppUI() {
                         color = AccentPurple,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
-                    Text(
-                        text = translatedText.ifEmpty { "Translation will appear here in real-time..." },
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (translatedText.isEmpty()) TextSecondary else TextPrimary,
-                        lineHeight = 26.sp
-                    )
+                    val translatedScrollState = rememberScrollState()
+                    LaunchedEffect(translatedText) {
+                        translatedScrollState.animateScrollTo(translatedScrollState.maxValue)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(translatedScrollState)
+                    ) {
+                        Text(
+                            text = translatedText.ifEmpty { "Translation will appear here in real-time..." },
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (translatedText.isEmpty()) TextSecondary else TextPrimary,
+                            lineHeight = 26.sp
+                        )
+                    }
                 }
             }
 

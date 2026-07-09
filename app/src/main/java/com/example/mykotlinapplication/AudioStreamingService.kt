@@ -33,6 +33,7 @@ class AudioStreamingService : Service(), TextToSpeech.OnInitListener {
     private lateinit var audioManager: AudioManager
     private var tts: TextToSpeech? = null
     private var isCallMode = false
+    private lateinit var okHttpClient: OkHttpClient
 
     companion object {
         private const val TAG = "AudioStreamingService"
@@ -44,6 +45,12 @@ class AudioStreamingService : Service(), TextToSpeech.OnInitListener {
     override fun onCreate() {
         super.onCreate()
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        
+        // Share OkHttpClient connection pool to avoid garbage collection and instantiation overhead
+        okHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
         
         // Initialize Text-to-Speech
         tts = TextToSpeech(this, this)
@@ -94,16 +101,11 @@ class AudioStreamingService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun initWebSocket(serverUrl: String) {
-        val client = OkHttpClient.Builder()
-            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .build()
-
         val request = Request.Builder()
             .url(serverUrl)
             .build()
 
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 isWsConnected.set(true)
                 TranscriptionState.isConnected.value = true
@@ -118,8 +120,7 @@ class AudioStreamingService : Service(), TextToSpeech.OnInitListener {
                     val original = json.optString("original", "")
                     val translated = json.optString("translated", "")
                     
-                    TranscriptionState.originalText.value = original
-                    TranscriptionState.translatedText.value = translated
+                    TranscriptionState.addTranscription(original, translated)
                     
                     // Speak the translated text if TTS toggle is checked
                     if (translated.isNotEmpty()) {
@@ -127,8 +128,7 @@ class AudioStreamingService : Service(), TextToSpeech.OnInitListener {
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Received non-JSON message, fallback to plain text: $text")
-                    TranscriptionState.originalText.value = text
-                    TranscriptionState.translatedText.value = text
+                    TranscriptionState.addTranscription(text, text)
                     speakText(text)
                 }
             }

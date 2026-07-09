@@ -13,4 +13,24 @@ object TranscriptionState {
         originalText.value = ""
         translatedText.value = ""
     }
+
+    fun addTranscription(original: String, translated: String) {
+        val cleanOrig = original.trim()
+        val cleanTrans = translated.trim()
+        if (cleanOrig.isEmpty()) return
+        
+        if (originalText.value.isEmpty()) {
+            originalText.value = cleanOrig
+        } else {
+            originalText.value = originalText.value + "\n\n" + cleanOrig
+        }
+        
+        if (cleanTrans.isNotEmpty()) {
+            if (translatedText.value.isEmpty()) {
+                translatedText.value = cleanTrans
+            } else {
+                translatedText.value = translatedText.value + "\n\n" + cleanTrans
+            }
+        }
+    }
 }
